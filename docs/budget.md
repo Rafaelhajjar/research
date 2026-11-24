@@ -25,6 +25,10 @@ python3 research.py report
 ```
 
 The SQLite ledger in `.research/state.sqlite` retains starts and usage across sessions.
+Workers receive `RESEARCH_SUPERVISOR_ROOT`: their CLI status, budget, and report reads
+use the supervisor's ledger instead of an empty worktree-local database. The worker CLI
+cannot start nested workers, manage the queue, or reconcile usage. In-progress runs are
+shown separately because their final token total has not arrived yet.
 A task first reserves its available time, then settles the reservation using measured
 elapsed time. An abruptly interrupted supervisor leaves its full reservation charged;
 `recover` never refunds it automatically. A normal failed or timed-out run still counts

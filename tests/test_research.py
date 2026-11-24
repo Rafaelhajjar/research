@@ -365,6 +365,21 @@ class ResearchTests(unittest.TestCase):
         self.assertEqual(budget["usage"]["worker_invocations"], 1)
         self.assertEqual(budget["usage"]["unknown_usage_runs"], ["legacy"])
 
+    def test_worker_budget_reads_the_supervisor_ledger_and_cannot_launch_workers(self):
+        code = ("import subprocess,sys,json; "
+                "d=json.loads(subprocess.check_output([sys.executable,'research.py','budget'],text=True)); "
+                "assert d['usage']['worker_invocations']==1; assert len(d['usage']['in_progress_runs'])==1; "
+                "assert d['usage']['unknown_usage_runs']==[]; "
+                "p=subprocess.run([sys.executable,'research.py','run'],capture_output=True,text=True); "
+                "assert p.returncode==2 and 'cannot control queues' in p.stderr; "
+                "exec(open('examples/demo_worker.py').read())")
+        self.execution(worker=[sys.executable,"-c",code])
+        self.task()
+        self.commit()
+        record=r.run_tasks(self.root,1,10)[0]
+        self.assertEqual(record['state'],'checks_passed')
+        self.assertFalse((Path(record['worktree'])/'.research'/'state.sqlite').exists())
+
 
 if __name__ == "__main__":
     unittest.main()

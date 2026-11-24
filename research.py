@@ -20,7 +20,7 @@ import sys
 import time
 import uuid
 
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 COPY_PATHS = ["research.py", "project.json", "budget.json", "QUESTION.md", "AGENTS.md", "CLAUDE.md",
               ".gitignore", ".agents", ".github", "docs", "evaluators", "examples", "tests"]
 OUTCOMES = {"supports", "weakens", "inconclusive", "not_applicable"}
@@ -61,7 +61,8 @@ def connect(root):
     con = sqlite3.connect(local / "state.sqlite", timeout=10)
     try:
         con.row_factory = sqlite3.Row
-        con.execute("PRAGMA journal_mode=WAL")
+        if con.execute("PRAGMA journal_mode").fetchone()[0].lower() != "wal":
+            con.execute("PRAGMA journal_mode=WAL")
         con.executescript("""
             CREATE TABLE IF NOT EXISTS tasks (
               id TEXT PRIMARY KEY, spec TEXT NOT NULL, state TEXT NOT NULL,
@@ -342,7 +343,8 @@ def budget_status(root, con=None):
     rows = con.execute("SELECT * FROM runs").fetchall()
     charged = sum(r["charged_seconds"] if r["charged_seconds"] is not None else r["reserved_seconds"] for r in rows)
     tokens = sum(r["reported_tokens"] or 0 for r in rows)
-    unknown = [r["id"] for r in rows if r["usage_status"] == "unknown"]
+    unknown = [r["id"] for r in rows if r["usage_status"] == "unknown" and r["state"] != "running"]
+    active = [r["id"] for r in rows if r["state"] == "running"]
     remaining_seconds = max(0, policy["max_total_execution_seconds"] - charged)
     remaining_starts = max(0, policy["max_worker_invocations"] - len(rows))
     reasons = []
@@ -357,7 +359,8 @@ def budget_status(root, con=None):
         if unknown:
             reasons.append("unreconciled model usage; inspect logs and reconcile before continuing")
     return {"policy": policy, "usage": {"charged_execution_seconds": charged,
-            "worker_invocations": len(rows), "reported_tokens": tokens, "unknown_usage_runs": unknown},
+            "worker_invocations": len(rows), "reported_tokens": tokens, "unknown_usage_runs": unknown,
+            "in_progress_runs": active},
             "remaining": {"execution_seconds": remaining_seconds, "worker_invocations": remaining_starts,
                           "reported_tokens_before_stop": None if threshold is None else max(0, threshold-tokens)},
             "can_start": not reasons, "stop_reasons": reasons}
@@ -438,6 +441,7 @@ def run_tasks(root, max_tasks=1, max_seconds=900):
         raise ValueError("Codex workers must use codex_json metering")
     # Do not silently turn a subscription pilot into an API-key-backed job.
     worker_env = dict(os.environ)
+    worker_env["RESEARCH_SUPERVISOR_ROOT"] = str(root)
     if not policy["resource_policy"]["allow_paid_api_fallback"]:
         for key in ("CODEX_API_KEY", "OPENAI_API_KEY"):
             worker_env.pop(key, None)
@@ -634,7 +638,7 @@ def demo(source):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--root", type=Path, default=Path.cwd())
+    parser.add_argument("--root", type=Path)
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("new", "configure"):
         cmd = sub.add_parser(name)
@@ -664,8 +668,15 @@ def main():
     sub.add_parser("recover").add_argument("id")
     sub.add_parser("demo")
     args = parser.parse_args()
-    root = args.root.resolve()
+    root = (args.root or Path.cwd()).resolve()
     try:
+        supervisor_root = os.environ.get("RESEARCH_SUPERVISOR_ROOT")
+        if supervisor_root:
+            if args.command not in {"status", "report", "budget"} or (
+                    args.command == "budget" and args.budget_action == "reconcile"):
+                raise ValueError("Workers may inspect supervisor status/budget/report but cannot control queues, reconcile usage, or start workers")
+            # The isolated worktree is not a fresh project with a fresh allowance.
+            root = Path(supervisor_root).resolve()
         if args.command == "new":
             result = {"path": str(new_project(root, args.path, args.question, args.domain))}
         elif args.command == "configure":
