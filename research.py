@@ -22,7 +22,7 @@ import uuid
 
 VERSION = "1.0.0"
 COPY_PATHS = ["research.py", "project.json", "QUESTION.md", "AGENTS.md", "CLAUDE.md",
-              ".gitignore", ".agents", "docs", "evaluators", "examples", "tests"]
+              ".gitignore", ".agents", ".github", "docs", "evaluators", "examples", "tests"]
 OUTCOMES = {"supports", "weakens", "inconclusive", "not_applicable"}
 
 
