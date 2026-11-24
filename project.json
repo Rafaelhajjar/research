@@ -5,7 +5,8 @@
   "domain": "general",
   "execution": {
     "enabled": false,
-    "worker_command": ["codex", "exec", "--sandbox", "workspace-write", "-"],
+    "worker_command": ["codex", "exec", "--json", "--sandbox", "workspace-write", "-"],
+    "worker_usage_mode": "codex_json",
     "evaluator_command": [],
     "max_task_seconds": 900,
     "max_artifact_bytes": 104857600

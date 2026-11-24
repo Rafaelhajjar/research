@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "label": "Initial CPU-only research pilot",
+  "max_total_execution_seconds": 2700,
+  "max_worker_invocations": 3,
+  "max_reported_tokens": 100000,
+  "resource_policy": {
+    "device": "cpu",
+    "allow_cloud_compute": false,
+    "allow_paid_api_fallback": false
+  }
+}

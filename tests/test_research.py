@@ -29,6 +29,7 @@ class ResearchTests(unittest.TestCase):
         p = r.config(self.root)
         p["execution"].update(enabled=True,
             worker_command=worker or [sys.executable, "examples/demo_worker.py"],
+            worker_usage_mode="none",
             evaluator_command=evaluator or [sys.executable, "evaluators/demo_check.py", "{artifacts}"],
             max_task_seconds=10)
         r.write_json(self.root / "project.json", p)
@@ -43,6 +44,20 @@ class ResearchTests(unittest.TestCase):
         r.git(self.root, "add", ".")
         r.git(self.root, "-c", "user.name=Test", "-c", "user.email=test@example.invalid",
               "commit", "-m", "Freeze test protocol")
+
+    def policy(self, **changes):
+        p = r.budget_policy(self.root)
+        p.update(changes)
+        r.write_json(self.root / "budget.json", p)
+
+    def metered_worker(self, tokens=None):
+        code = "exec(open('examples/demo_worker.py').read())"
+        if tokens is not None:
+            code += "; print(json.dumps({'type':'turn.completed','usage':" + repr(tokens) + "}))"
+        self.execution(worker=[sys.executable, "-c", code, "--json"])
+        p = r.config(self.root)
+        p["execution"]["worker_usage_mode"] = "codex_json"
+        r.write_json(self.root / "project.json", p)
 
     def test_new_project_starts_clean_disabled_and_independent(self):
         self.assertFalse(r.config(self.root)["execution"]["enabled"])
@@ -220,6 +235,135 @@ class ResearchTests(unittest.TestCase):
         self.assertIn("answer = 42", patch)
         self.assertFalse((self.root / "candidate.py").exists())
         self.assertTrue((Path(record["worktree"]) / "candidate.py").exists())
+
+    def test_project_invocation_cap_survives_separate_sessions(self):
+        self.execution()
+        for _ in range(4):
+            self.task()
+        self.commit()
+        for _ in range(3):
+            self.assertEqual(len(r.run_tasks(self.root, 1, 10)), 1)
+        with self.assertRaisesRegex(ValueError, "invocation budget exhausted"):
+            r.run_tasks(self.root, 100, 10000)
+        budget = r.budget_status(self.root)
+        self.assertEqual(budget["usage"]["worker_invocations"], 3)
+        self.assertEqual(budget["remaining"]["worker_invocations"], 0)
+
+    def test_failed_retries_consume_the_same_fixed_budget(self):
+        self.execution(worker=[sys.executable, "-c", "raise SystemExit(1)"])
+        tid = self.task()
+        self.commit()
+        for _ in range(3):
+            r.set_ready(self.root, tid)
+            self.assertEqual(r.run_tasks(self.root, 1, 10)[0]["state"], "worker_failed")
+        r.set_ready(self.root, tid)
+        with self.assertRaisesRegex(ValueError, "invocation budget exhausted"):
+            r.run_tasks(self.root)
+
+    def test_remaining_project_time_clips_a_task_timeout(self):
+        self.execution(worker=[sys.executable, "-c", "import time; time.sleep(30)"])
+        self.policy(max_total_execution_seconds=1)
+        self.task(timeout=10)
+        self.commit()
+        record = r.run_tasks(self.root, 1, 10)[0]
+        self.assertEqual(record["state"], "timed_out")
+        self.assertLessEqual(record["reserved_seconds"], 1)
+        self.assertFalse(r.budget_status(self.root)["can_start"])
+
+    def test_token_threshold_counts_cache_and_reasoning_only_once(self):
+        self.metered_worker({"input_tokens": 95, "cached_input_tokens": 70,
+                             "output_tokens": 5, "reasoning_output_tokens": 3})
+        self.policy(max_reported_tokens=100)
+        self.task()
+        self.task()
+        self.commit()
+        record = r.run_tasks(self.root, 2, 10)[0]
+        self.assertEqual(record["model_usage"]["reported_tokens"], 100)
+        with self.assertRaisesRegex(ValueError, "token stop threshold"):
+            r.run_tasks(self.root)
+        self.assertEqual(r.budget_status(self.root)["usage"]["worker_invocations"], 1)
+
+    def test_a_completed_turn_can_overshoot_and_then_blocks_more_runs(self):
+        self.metered_worker({"input_tokens": 140, "output_tokens": 10})
+        self.policy(max_reported_tokens=100)
+        self.task()
+        self.task()
+        self.commit()
+        records = r.run_tasks(self.root, 2, 10)
+        self.assertEqual(len(records), 1)
+        self.assertEqual(r.budget_status(self.root)["usage"]["reported_tokens"], 150)
+        self.assertFalse(r.budget_status(self.root)["can_start"])
+
+    def test_unknown_model_usage_blocks_until_explicit_reconciliation(self):
+        self.metered_worker()
+        self.task()
+        self.task()
+        self.commit()
+        record = r.run_tasks(self.root, 1, 10)[0]
+        self.assertEqual(record["model_usage"]["status"], "unknown")
+        with self.assertRaisesRegex(ValueError, "unreconciled model usage"):
+            r.run_tasks(self.root)
+        budget = r.reconcile_usage(self.root, record["id"], 50, "Verified the provider's saved run usage")
+        self.assertTrue(budget["can_start"])
+        self.assertEqual(budget["usage"]["reported_tokens"], 50)
+        self.assertEqual(budget["usage"]["worker_invocations"], 1)
+
+    def test_deleted_budget_database_does_not_reset_existing_runs(self):
+        self.execution()
+        self.task()
+        self.commit()
+        r.run_tasks(self.root, 1, 10)
+        (self.root / ".research" / "state.sqlite").unlink()
+        with self.assertRaisesRegex(ValueError, "budget state is missing"):
+            r.budget_status(self.root)
+
+    def test_unfinished_runs_keep_their_time_reservation(self):
+        tid = self.task()
+        with r.connect(self.root) as con:
+            con.execute("INSERT INTO runs(id,task_id,state,worktree,host,started,reserved_seconds) VALUES(?,?,?,?,?,?,?)",
+                        ("reserved", tid, "running", "/retained", socket.gethostname(), r.now(), 900))
+        budget = r.budget_status(self.root)
+        self.assertEqual(budget["usage"]["charged_execution_seconds"], 900)
+        r.recover(self.root, "reserved")
+        self.assertEqual(r.budget_status(self.root)["usage"]["charged_execution_seconds"], 900)
+
+    def test_api_key_environment_is_not_passed_to_workers(self):
+        from unittest.mock import patch
+        code = ("import os; assert 'OPENAI_API_KEY' not in os.environ; "
+                "assert 'CODEX_API_KEY' not in os.environ; exec(open('examples/demo_worker.py').read())")
+        self.execution(worker=[sys.executable, "-c", code])
+        self.task()
+        self.commit()
+        with patch.dict(os.environ, {"OPENAI_API_KEY": "test-only", "CODEX_API_KEY": "test-only"}):
+            self.assertEqual(r.run_tasks(self.root, 1, 10)[0]["state"], "checks_passed")
+
+    def test_subscription_worker_refuses_api_key_login(self):
+        from unittest.mock import patch
+        from types import SimpleNamespace
+        self.execution(worker=["codex", "exec", "--json", "-"])
+        p = r.config(self.root)
+        p["execution"]["worker_usage_mode"] = "codex_json"
+        r.write_json(self.root / "project.json", p)
+        with patch.object(r.subprocess, "run", return_value=SimpleNamespace(
+                returncode=0, stdout="Logged in using API key", stderr="")):
+            with self.assertRaisesRegex(ValueError, "requires Codex signed in with ChatGPT"):
+                r.run_tasks(self.root)
+        self.assertEqual(r.budget_status(self.root)["usage"]["worker_invocations"], 0)
+
+    def test_pre_budget_runs_retain_historical_time(self):
+        import sqlite3
+        db = self.root / ".research" / "state.sqlite"
+        db.parent.mkdir(exist_ok=True)
+        with sqlite3.connect(db) as con:
+            con.execute("CREATE TABLE runs (id TEXT PRIMARY KEY,task_id TEXT,state TEXT,worktree TEXT,"
+                        "pid INTEGER,host TEXT,started TEXT,finished TEXT)")
+            con.execute("INSERT INTO runs VALUES(?,?,?,?,?,?,?,?)", (
+                "legacy", "old-task", "checks_passed", "/retained", None, socket.gethostname(),
+                "2026-11-24T10:00:00+00:00", "2026-11-24T10:02:00+00:00"))
+        budget = r.budget_status(self.root)
+        self.assertEqual(budget["usage"]["charged_execution_seconds"], 120)
+        self.assertEqual(budget["usage"]["worker_invocations"], 1)
+        self.assertEqual(budget["usage"]["unknown_usage_runs"], ["legacy"])
 
 
 if __name__ == "__main__":

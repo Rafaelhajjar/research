@@ -1,6 +1,6 @@
 # Working in this research project
 
-Read `project.json`, `QUESTION.md`, and `.agents/skills/research-workflow/SKILL.md` first.
+Read `project.json`, `budget.json`, `QUESTION.md`, and `.agents/skills/research-workflow/SKILL.md` first.
 Use `python3 research.py status` to recover task and run state. Chat history is not the
 research record. Read source artifacts before making claims about completed work.
 
@@ -17,6 +17,11 @@ Execution must fit the user's current authorization and `project.json`. Permissi
 an authorized batch persists: do not repeatedly request it for each routine task. Proposed
 tasks are not automatically executable; `task ready` selects tasks for the runner. Do not
 change the evaluator, execution policy, or research target to make a worker result pass.
+Respect the cumulative time, invocation, and reported-token limits; inspect `research.py
+budget` before execution. Do not reset usage, split one question across fresh clones to
+evade its allowance, or raise a budget without the user's authorization. Missing token
+telemetry is unknown usage, not zero. CPU-only, no-cloud, and no-paid-fallback rules apply
+to this pilot. See `docs/budget.md` for what is enforced and what remains a policy.
 Do not publish, send messages, launch paid compute, or access new private sources unless
 the session authorizes it. Preserve other running processes.
 

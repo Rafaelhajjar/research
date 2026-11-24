@@ -50,6 +50,7 @@ also exposes the workflow to agents that do not discover skills automatically.
 | --- | --- |
 | `QUESTION.md` | Research question, assumptions, protocol, and decisions |
 | `project.json` | Worker, evaluator, and execution limits |
+| `budget.json` | Fixed project-wide time, worker-start, and model-token allowance |
 | `research.py` | Project creation, task queue, bounded runner, evidence reports |
 | `.agents/skills/research-workflow/` | Instructions for research agents |
 | `tasks/` | Versioned task proposals and dependencies |
@@ -70,6 +71,10 @@ question → task proposal → selected task → isolated worker → original ev
 The starter runs tasks serially. It does not independently discover and pursue arbitrary
 research directions. The agent skill supports planning and continuation; the runner handles
 selected tasks with a finite task count and wall-clock budget. A failed check stops the batch.
+The initial pilot also has a cumulative 45-minute / 3-worker-start budget and a 100,000
+reported-token stop threshold. `python3 research.py budget` shows usage and remaining
+allowance across sessions. The token threshold gates new turns and is not an exact
+subscription-percentage cap. Read [budget details](docs/budget.md).
 Execution starts disabled, and each project must supply its evaluator. Passing checks never
 automatically marks a scientific claim true. No worker code is merged automatically.
 

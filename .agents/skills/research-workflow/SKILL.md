@@ -6,7 +6,7 @@ description: Set up or continue a question-specific research repository, turn hy
 # Research workflow
 
 Use the repository as durable context. Locate `research.py`, read `project.json`,
-`QUESTION.md`, and `python3 research.py status`. If invoked outside a research repo,
+`budget.json`, `QUESTION.md`, and `python3 research.py status`. If invoked outside a research repo,
 locate the user's research template or ask for its local location; do not invent a path.
 The personal master template is `https://github.com/Rafaelhajjar/research`; a request
 to initialize a new question can use that template within the user's chosen destination.
@@ -34,7 +34,12 @@ restriction as a universal rule, or permission to propose as permission to spend
 Use the bounded runner when available. Workers produce artifacts, code changes, and a
 structured result. The supervisor runs the evaluator from the original project, not
 the worker's edited copy. A worker must not declare itself validated. The runner's
-time limit does not impose a provider billing cap; configure provider limits separately.
+time limit does not impose a provider billing cap. Inspect `python3 research.py budget`:
+time and worker starts accumulate across sessions, and reported tokens gate later starts.
+Missing usage blocks further model workers; never substitute zero or reset the ledger.
+Read the repository's `docs/budget.md` for accounting and recovery. Increase limits only
+within explicit user authorization. A token threshold is not a subscription-percentage
+or dollar ceiling; configure provider controls separately when needed.
 Do not spawn parallel agents unless explicitly requested.
 
 ## Review and continue

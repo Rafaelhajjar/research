@@ -42,6 +42,7 @@ Editing a task resets its selection so a changed experiment is not silently exec
 
 ## 3. Configure actual execution
 
+Read [the fixed project budget](budget.md) and inspect `python3 research.py budget`.
 In project.json, set `execution.evaluator_command` to a substantive checker, for example:
 
 ```json
@@ -53,10 +54,13 @@ Commands are argument arrays, not shell strings. The evaluator runs from the ori
 project and receives a snapshot of the task plus copied worker outputs. Its process has
 ordinary local permissions; use stronger isolation for untrusted workers or sensitive data.
 
-The default worker uses `codex exec --sandbox workspace-write -` and needs your existing
-Codex installation and authentication. You may substitute any executable that accepts
+The default worker uses `codex exec --json --sandbox workspace-write -` and requires Codex
+signed in with ChatGPT for this subscription pilot. API-key environment variables are
+removed from the worker environment; no API-key fallback is selected. You may substitute any executable that accepts
 the task prompt on stdin and writes the required artifacts in its current directory.
-An interactive agent can also maintain the repository without using the runner.
+An interactive agent can also maintain the repository without using the runner; its
+usage is outside this runner's ledger. Set `worker_usage_mode` to `codex_json` for a
+Codex JSON event stream, or `none` only for workers that make no model calls.
 
 Within the agreed scope, set `execution.enabled` to true. Check the time and artifact
 limits. Commit the configuration, evaluator, task specs, and code before a run:
@@ -75,7 +79,9 @@ Maximum session time and per-task time include the worker and evaluator subproce
 Brief setup, shutdown, and evidence copying add overhead. Timeout cleanup targets that
 subprocess group only. Detached processes and external cluster/cloud jobs need their own
 scheduler limits. This is not a provider token or dollar cap; enforce billing limits at
-the provider and compute platform. The runner does not install a recurring automation.
+the provider and compute platform. A separate persistent project allowance limits starts
+and cumulative elapsed time even if larger session arguments are supplied. Token usage
+is recorded after turns and gates subsequent starts. The runner does not install a recurring automation.
 
 ## 4. Inspect evidence and choose the next step
 
