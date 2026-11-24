@@ -1,0 +1,13 @@
+{
+  "schema_version": 1,
+  "name": "research",
+  "question": "",
+  "domain": "general",
+  "execution": {
+    "enabled": false,
+    "worker_command": ["codex", "exec", "--sandbox", "workspace-write", "-"],
+    "evaluator_command": [],
+    "max_task_seconds": 900,
+    "max_artifact_bytes": 104857600
+  }
+}

@@ -1,0 +1,4 @@
+interface:
+  display_name: "Research workflow"
+  short_description: "Run question-focused research with checked evidence"
+  default_prompt: "Use $research-workflow to define this project's next useful task and maintain its evidence record."
